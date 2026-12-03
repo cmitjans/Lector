@@ -382,6 +382,10 @@ async function renderPage(n){
   const maxPx=16e6; if(w*h*dpr*dpr>maxPx)dpr=Math.sqrt(maxPx/(w*h));
   const vp=page.getViewport({scale:w/v.width*dpr});
   const c=document.createElement('canvas');c.width=Math.floor(vp.width);c.height=Math.floor(vp.height);
+  // Chrome en Android puede borrar el contenido de las imágenes cuando la app queda en segundo plano
+  // y falta memoria; si pasa, se vuelve a dibujar la página en vez de dejarla en blanco (o negra en modo noche)
+  c.addEventListener('contextlost',()=>{if(d.firstChild===c)d.dataset.state='stale'});
+  c.addEventListener('contextrestored',()=>{if(d.firstChild===c){d.dataset.state='stale';renderPage(n)}});
   const task=page.render({canvasContext:c.getContext('2d',{alpha:false}),viewport:vp});
   renderTasks[n]=task;
   try{await task.promise}catch(e){if(d._tok===tok){d.dataset.state=d.querySelector('canvas')?'stale':''}return}
@@ -397,8 +401,17 @@ function renderNear(){
     .forEach(d=>renderPage(+d.dataset.n));
 }
 
+/* Al volver a la app después de un rato, redibujar las páginas visibles por si el sistema borró las imágenes */
+let ocultaDesde=0;
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){ocultaDesde=Date.now();return}
+  if(!pdf||Date.now()-ocultaDesde<15000)return;
+  for(const d of pages)if(d.dataset.state==='done')d.dataset.state='stale';
+  renderNear();
+});
+
 function trimFar(){
-  const keep=6*cols;
+  const keep=4*cols;
   pages.forEach((d,i)=>{
     const st=d.dataset.state;
     if((st==='done'||st==='stale')&&Math.abs(i+1-curPage)>keep){
